@@ -1,6 +1,15 @@
 import typing
 
 
+def _parse_bool(value):
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(value)
+
+
 class Bucket:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -45,44 +54,28 @@ class Bucket:
         """Moves to bucket position"""
         if not self.toolhead:
             return
-        try:
-            if self.custom_bed_bound_object:
-                self.custom_bed_bound_object.restore_default_boundary()
-            if not split:
-                self.toolhead.manual_move(
-                    [self.bucket_position[0], self.bucket_position[1]],
-                    self.travel_speed,
-                )
-            else:
-                self.toolhead.manual_move(
-                    [self.bucket_position[0]], self.travel_speed
-                )
-                self.toolhead.wait_moves()
-                self.toolhead.manual_move(
-                    [self.bucket_position[0], self.bucket_position[1]],
-                    self.travel_speed,
-                )
-
-            if self.custom_bed_bound_object:
-                self.custom_bed_bound_object.set_custom_boundary()
-        except Exception as e:
-            raise BucketMoveError(
-                "Exception occurred when moving "
-                f"toolhead to bucket position: {e}"
+        if self.custom_bed_bound_object:
+            self.custom_bed_bound_object.restore_default_boundary()
+        if not split:
+            self.toolhead.manual_move(
+                [self.bucket_position[0], self.bucket_position[1]],
+                self.travel_speed,
             )
+        else:
+            self.toolhead.manual_move(
+                [self.bucket_position[0]], self.travel_speed
+            )
+            self.toolhead.wait_moves()
+            self.toolhead.manual_move(
+                [self.bucket_position[0], self.bucket_position[1]],
+                self.travel_speed,
+            )
+        if self.custom_bed_bound_object:
+            self.custom_bed_bound_object.set_custom_boundary()
 
     def cmd_MOVE_TO_BUCKET(self, gcmd):
-        _split = gcmd.get("SPLIT", False, parser=bool)
+        _split = gcmd.get("SPLIT", False, parser=_parse_bool)
         self.move_to_bucket(split=_split)
-
-
-class BucketMoveError(Exception):
-    """Raised when there is an exception
-    moving the toolhead to the bucket"""
-
-    def __init__(self, message, errors=None):
-        super(BucketMoveError, self).__init__(message)
-        self.errors = errors
 
 
 def load_config(config):
