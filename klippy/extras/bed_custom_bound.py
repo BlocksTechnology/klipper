@@ -9,6 +9,17 @@
 ###############################
 
 
+def _parse_bool(value):
+    # gcode parameters arrive as strings and bool("False") is True,
+    # so read the word itself
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(value)
+
+
 class BedCustomBound:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -33,7 +44,7 @@ class BedCustomBound:
         self.travel_speed = config.getfloat(
             "travel_speed", 100.0, above=1.0, minval=1.0, maxval=300.0
         )
-        self.default_limits_x = self.default_limits_y = None
+        self.default_limits = [None, None]
         self.gcode.register_command(
             "SET_CUSTOM_BOUNDARY",
             self.cmd_SET_CUSTOM_BOUNDARY,
@@ -55,7 +66,9 @@ class BedCustomBound:
             return
         if not self.custom_boundary_x or not self.custom_boundary_y:
             return
-        move_to_custom_pos = gcmd.get("MOVE_TO_PARK", False, parser=bool)
+        move_to_custom_pos = gcmd.get(
+            "MOVE_TO_PARK", False, parser=_parse_bool
+        )
         self.set_custom_boundary()
 
         if move_to_custom_pos and self.park:
@@ -70,24 +83,18 @@ class BedCustomBound:
     def restore_default_boundary(self, eventtime=None):
         if not self.toolhead:
             return
-        if not self.default_limits_x or not self.default_limits_y:
-            return
         if self.debug:
             self.gcode.respond_info(
                 f"[CUSTOM BED BOUNDARY] Restoring printer boundary limits"
             )
-
         kin = self.toolhead.get_kinematics()
-        kin.limits[0] = (
-            float(self.default_limits_x[0]),
-            float(self.default_limits_x[1]),
-        )  # X min, X max
-        kin.limits[1] = (
-            float(self.default_limits_y[0]),
-            float(self.default_limits_y[1]),
-        )  # Y min , Y max
+        if not self._xy_homed(kin):
+            return
+        for axis in (0, 1):
+            default = self.default_limits[axis]
+            if default and kin.limits[axis] == self._custom_limits()[axis]:
+                kin.limits[axis] = default
         self.current_boundary = "default"
-        return
 
     def set_custom_boundary(self, eventtime=None):
         if not self.toolhead:
@@ -99,23 +106,25 @@ class BedCustomBound:
                 "[CUSTOM BED BOUNDARY] Setting specified custom boundary"
             )
         kin = self.toolhead.get_kinematics()
-
-        if not self.default_limits_x and not self.default_limits_y:
-            self.default_limits_x, self.default_limits_y = (
-                kin.limits[0],
-                kin.limits[1],
+        if not self._xy_homed(kin):
+            self.gcode.respond_info(
+                "[CUSTOM BED BOUNDARY] X/Y not homed, custom boundary not set"
             )
-
-        kin.limits[0] = (
-            float(self.custom_boundary_x[0]),
-            float(self.custom_boundary_x[1]),
-        )  # X min, X max
-        kin.limits[1] = (
-            float(self.custom_boundary_y[0]),
-            float(self.custom_boundary_y[1]),
-        )  # Y min , Y max
-
+            return
+        for axis, custom in enumerate(self._custom_limits()):
+            if kin.limits[axis] != custom:
+                self.default_limits[axis] = kin.limits[axis]
+            kin.limits[axis] = custom
         self.current_boundary = "custom"
+
+    def _xy_homed(self, kin):
+        return all(low <= high for low, high in kin.limits[:2])
+
+    def _custom_limits(self):
+        return [
+            (float(r[0]), float(r[1]))
+            for r in (self.custom_boundary_x, self.custom_boundary_y)
+        ]
 
     def move_to_park(self):
         if self.park:
